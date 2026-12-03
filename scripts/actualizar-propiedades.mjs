@@ -23,6 +23,8 @@ const PARTIDO_DE = {
 //   `client` es el número de cliente que la web usa al pedir sus propiedades.
 // platform 'jsonld': webs que publican cada propiedad con datos estructurados
 //   (schema.org RealEstateListing) y las listan en su sitemap.
+// platform 'tokkohtml': webs sobre Tokko que incluyen en cada ficha los datos de la
+//   propiedad (atributo data-info). Las fichas salen del sitemap.
 // platform 'cliksi': webs armadas con Cliksi. El listado filtrado por partido trae
 //   precio, operación y ubicación; la ficha de cada propiedad, el resto.
 const FUENTES = [
@@ -36,6 +38,12 @@ const FUENTES = [
     web: 'https://mieres.com.ar',
     platform: 'jsonld', sitemap: 'https://mieres.com.ar/sitemap.xml',
     pausaMs: 2000, // Crawl-delay de su robots.txt
+  },
+  {
+    id: 'izrastzoff', name: 'Izrastzoff', phone: '(11) 5279-1001',
+    web: 'https://www.izr.com.ar',
+    platform: 'tokkohtml', sitemap: 'https://www.izr.com.ar/sitemap.xml',
+    fichas: /\/propiedades-(?:venta|alquiler)-.*-(\d+)$/,
   },
   {
     id: 'ljramos', name: 'L.J. Ramos', phone: '(11) 4114-1000', // sucursal San Isidro
@@ -105,7 +113,10 @@ function fromTokko(o, fuente) {
   const parts = (o.location?.full_location || '').split('|').map((s) => s.trim());
   const partido = parts[2] || '';
   const rawLocality = parts[3] || o.location?.name || '';
-  const locality = ALIAS_LOCALIDAD[norm(rawLocality)] || rawLocality;
+  // "Countries/B.Cerrado (Tigre)", "Zona Delta Tigre", "Libertador al Río": no son localidades,
+  // se muestra la localidad conocida o el partido.
+  const conocida = partidoDe.get(norm(ALIAS_LOCALIDAD[norm(rawLocality)] || rawLocality));
+  const locality = conocida && norm(conocida[0]) === norm(partido) ? conocida[1] : partido;
   if (!partidos.includes(norm(partido))) return [];
   if (parts.some((p) => excluidas.includes(norm(p)))) return [];
 
@@ -151,7 +162,7 @@ function fromTokko(o, fuente) {
         // En terrenos y otros, Tokko carga antigüedad 0 aunque no signifique "a estrenar".
         aEstrenar: hasTag(tags, 'a estrenar') || (['casa', 'departamento', 'ph'].includes(type) && o.age === 0),
       },
-      url: `${fuente.web}/propiedad/${operation}/${o.id}`,
+      url: o._url || `${fuente.web}/propiedad/${operation}/${o.id}`,
       sourceId: o.id,
     }];
   });
@@ -289,6 +300,76 @@ function fromJsonld(o, fuente) {
     publishedAt: o.datePosted,
     sourceId: id,
   }];
+}
+
+// --- Webs Tokko con los datos en la ficha ----------------------------------------
+// El sitemap no informa cambios reales (lastmod es siempre la fecha del día), así que
+// cada ficha se vuelve a leer cuando tiene más de DIAS_CACHE_TOKKO días.
+const DIAS_CACHE_TOKKO = 7;
+
+// Solo los campos que usa fromTokko: la ficha trae también datos internos que no se guardan.
+function recorteTokko(o) {
+  return {
+    id: o.id, address: o.address, real_address: o.real_address, geo_lat: o.geo_lat, geo_long: o.geo_long,
+    location: { full_location: o.location?.full_location, name: o.location?.name },
+    type: { name: o.type?.name }, operations: o.operations, web_price: o.web_price,
+    publication_title: o.publication_title, expenses: o.expenses, room_amount: o.room_amount,
+    suite_amount: o.suite_amount, bathroom_amount: o.bathroom_amount, roofed_surface: o.roofed_surface,
+    total_surface: o.total_surface, surface: o.surface, credit_eligible: o.credit_eligible,
+    parking_lot_amount: o.parking_lot_amount, age: o.age, tags: (o.tags || []).map((t) => ({ name: t.name })),
+  };
+}
+
+function parseTokkoHtml(html, id) {
+  for (const [, raw] of html.matchAll(/data-info='([^']*)'/g)) {
+    try {
+      const o = JSON.parse(raw.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
+      if (String(o.id) === id) return recorteTokko(o);
+    } catch { /* otro atributo */ }
+  }
+  return null;
+}
+
+async function fetchTokkoHtml(fuente) {
+  const cacheUrl = new URL(`cache/${fuente.id}.json`, DATA_DIR);
+  const cache = readJson(cacheUrl, {});
+  // Una misma propiedad puede estar dos veces (venta y alquiler): alcanza con una ficha.
+  const porId = new Map();
+  for (const u of await sitemapUrls(fuente.sitemap)) {
+    const id = u.loc.match(fuente.fichas)?.[1];
+    if (id && !porId.has(id)) porId.set(id, u.loc);
+  }
+  const vencida = Date.now() - DIAS_CACHE_TOKKO * 864e5;
+  const nuevo = {};
+  const pendientes = [];
+  for (const [id, url] of porId) {
+    if (cache[id] && cache[id].readAt > vencida) nuevo[id] = cache[id];
+    else pendientes.push([id, url]);
+  }
+  // Primero las nunca leídas, después las más viejas.
+  pendientes.sort(([a], [b]) => (cache[a]?.readAt || 0) - (cache[b]?.readAt || 0));
+  const lote = pendientes.slice(0, MAX_PAGINAS_POR_CORRIDA);
+  console.log(`${fuente.name}: ${porId.size} en el sitemap, ${lote.length} fichas para leer`);
+  for (const [id] of pendientes.slice(MAX_PAGINAS_POR_CORRIDA)) if (cache[id]) nuevo[id] = cache[id];
+  let leidas = 0;
+  for (const [id, url] of lote) {
+    await sleep(fuente.pausaMs || PAUSA_MS);
+    try {
+      const item = parseTokkoHtml(await get(url), id);
+      if (item) nuevo[id] = { readAt: Date.now(), url, item };
+    } catch (err) {
+      console.error(`  ${url}: ${err.message}`);
+      if (cache[id]) nuevo[id] = cache[id];
+    }
+    if (++leidas % 100 === 0) {
+      console.log(`  ${leidas}/${lote.length}`);
+      mkdirSync(new URL('cache/', DATA_DIR), { recursive: true });
+      writeFileSync(cacheUrl, JSON.stringify(nuevo));
+    }
+  }
+  mkdirSync(new URL('cache/', DATA_DIR), { recursive: true });
+  writeFileSync(cacheUrl, JSON.stringify(nuevo));
+  return Object.values(nuevo).map((c) => ({ ...c.item, _url: c.url }));
 }
 
 // --- Webs Cliksi --------------------------------------------------------------
@@ -447,6 +528,7 @@ const PLATAFORMAS = {
   mediacore: { fetch: fetchMediacore, map: fromTokko },
   jsonld: { fetch: fetchJsonld, map: fromJsonld },
   cliksi: { fetch: fetchCliksi, map: fromCliksi },
+  tokkohtml: { fetch: fetchTokkoHtml, map: fromTokko },
 };
 
 async function main() {
