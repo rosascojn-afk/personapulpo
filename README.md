@@ -1,6 +1,7 @@
 # Inmobiliarias Zona Norte
 
-Landing que reúne las propiedades de las inmobiliarias de San Isidro, San Fernando y Tigre en un solo lugar:
+Landing que reúne las propiedades de las inmobiliarias de Vicente López, San Isidro, San Fernando y Tigre
+(sin Nordelta, Benavídez ni Villa Adelina) en un solo lugar:
 portada con búsqueda y accesos rápidos, listado con filtros (apto crédito, operación, tipo, localidad,
 inmobiliaria, precio, ambientes, cochera, pileta, etc.) y mapa sincronizado con el listado.
 

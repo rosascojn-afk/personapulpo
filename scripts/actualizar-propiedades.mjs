@@ -7,8 +7,8 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 // --- Zona ---------------------------------------------------------------------
-const PARTIDOS = ['San Isidro', 'San Fernando', 'Tigre'];
-const LOCALIDADES_EXCLUIDAS = ['Nordelta', 'Benavidez'];
+const PARTIDOS = ['Vicente López', 'San Isidro', 'San Fernando', 'Tigre'];
+const LOCALIDADES_EXCLUIDAS = ['Nordelta', 'Benavidez', 'Villa Adelina'];
 
 // --- Inmobiliarias ------------------------------------------------------------
 // platform 'mediacore': webs armadas por MediaCore sobre Tokko Broker.
@@ -23,7 +23,7 @@ const FUENTES = [
 
 // Unifica cómo escribe cada inmobiliaria las localidades.
 const ALIAS_LOCALIDAD = {
-  'boulogne sur mer': 'Boulogne', 'san isidro central': 'San Isidro', 'martinez': 'Martínez',
+  'boulogne sur mer': 'Boulogne', 'barrio vicente lopez': 'Vicente López', 'san isidro central': 'San Isidro', 'martinez': 'Martínez',
   'rincon de milberg': 'Rincón de Milberg', 'benavidez': 'Benavídez', 'general pacheco': 'General Pacheco',
 };
 
