@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inmobiliarias Zona Norte — Todas las propiedades en un lugar</title>
+  <meta name="description" content="Todas las ofertas de las inmobiliarias de Zona Norte en un solo lugar. Filtrá por apto crédito, ambientes, precio y más, y miralas en el mapa.">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#inicio">
+      <strong>Inmobiliarias Zona Norte</strong>
+      <span class="muted">Todas las ofertas en un lugar</span>
+    </a>
+    <button type="button" class="filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters-panel">Filtros</button>
+    <div class="view-toggle" role="tablist" aria-label="Vista">
+      <button type="button" data-view="list" class="active">Listado</button>
+      <button type="button" data-view="map">Mapa</button>
+    </div>
+  </header>
+
+  <section class="hero" id="inicio">
+    <div class="hero-inner">
+      <p class="demo-banner" id="demo-banner">Versión de prueba: las inmobiliarias y propiedades que ves son ficticias.</p>
+      <h1>Todas las propiedades de Zona Norte, en un solo lugar</h1>
+      <p class="lead">Buscá entre las ofertas de todas las inmobiliarias de Vicente López, San Isidro, San Fernando, Tigre, Escobar y Pilar sin saltar de web en web.</p>
+
+      <form class="hero-search" id="hero-search">
+        <input type="search" name="q" placeholder="Localidad, calle o inmobiliaria" aria-label="Buscar">
+        <button type="submit">Buscar</button>
+      </form>
+
+      <div class="quick">
+        <button type="button" data-quick="aptoCredito" class="quick-credito">Apto crédito</button>
+        <button type="button" data-quick="venta">En venta</button>
+        <button type="button" data-quick="alquiler">En alquiler</button>
+        <button type="button" data-quick="casa">Casas</button>
+        <button type="button" data-quick="departamento">Departamentos</button>
+      </div>
+
+      <dl class="stats">
+        <div><dt>Propiedades</dt><dd id="stat-properties">–</dd></div>
+        <div><dt>Inmobiliarias</dt><dd id="stat-agencies">–</dd></div>
+        <div><dt>Apto crédito</dt><dd id="stat-credito">–</dd></div>
+        <div><dt>Localidades</dt><dd id="stat-localities">–</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <main class="layout" id="buscador">
+    <aside class="filters" id="filters-panel" aria-label="Filtros">
+      <form id="filters">
+        <label class="field">
+          <span>Buscar</span>
+          <input type="search" name="q" placeholder="Dirección, localidad, inmobiliaria…">
+        </label>
+
+        <fieldset class="field">
+          <legend>Operación</legend>
+          <div class="segmented">
+            <label><input type="radio" name="operation" value="" checked><span>Todas</span></label>
+            <label><input type="radio" name="operation" value="venta"><span>Venta</span></label>
+            <label><input type="radio" name="operation" value="alquiler"><span>Alquiler</span></label>
+          </div>
+        </fieldset>
+
+        <label class="check highlight">
+          <input type="checkbox" name="aptoCredito">
+          <span>Solo apto crédito</span>
+        </label>
+
+        <label class="field">
+          <span>Tipo</span>
+          <select name="type">
+            <option value="">Todos</option>
+            <option value="casa">Casa</option>
+            <option value="departamento">Departamento</option>
+            <option value="ph">PH</option>
+            <option value="lote">Lote</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Localidad</span>
+          <select name="locality" id="locality-select"><option value="">Todas</option></select>
+        </label>
+
+        <label class="field">
+          <span>Inmobiliaria</span>
+          <select name="agency" id="agency-select"><option value="">Todas</option></select>
+        </label>
+
+        <fieldset class="field">
+          <legend>Precio</legend>
+          <div class="row">
+            <select name="currency" aria-label="Moneda">
+              <option value="USD">USD</option>
+              <option value="ARS">ARS</option>
+            </select>
+            <input type="number" name="priceMin" min="0" step="1000" placeholder="Mín." aria-label="Precio mínimo">
+            <input type="number" name="priceMax" min="0" step="1000" placeholder="Máx." aria-label="Precio máximo">
+          </div>
+        </fieldset>
+
+        <label class="field">
+          <span>Ambientes (mínimo)</span>
+          <select name="rooms">
+            <option value="">Indistinto</option>
+            <option value="1">1+</option>
+            <option value="2">2+</option>
+            <option value="3">3+</option>
+            <option value="4">4+</option>
+            <option value="5">5+</option>
+          </select>
+        </label>
+
+        <fieldset class="field">
+          <legend>Características</legend>
+          <label class="check"><input type="checkbox" name="cochera"><span>Cochera</span></label>
+          <label class="check"><input type="checkbox" name="pileta"><span>Pileta</span></label>
+          <label class="check"><input type="checkbox" name="jardin"><span>Jardín / patio</span></label>
+          <label class="check"><input type="checkbox" name="balcon"><span>Balcón</span></label>
+          <label class="check"><input type="checkbox" name="amenities"><span>Amenities</span></label>
+          <label class="check"><input type="checkbox" name="mascotas"><span>Acepta mascotas</span></label>
+          <label class="check"><input type="checkbox" name="aEstrenar"><span>A estrenar</span></label>
+        </fieldset>
+
+        <button type="reset" class="link">Limpiar filtros</button>
+      </form>
+
+      <section class="agencies">
+        <h2>Inmobiliarias <span class="muted" id="agency-count"></span></h2>
+        <ul id="agency-list"></ul>
+      </section>
+    </aside>
+
+    <section class="results" aria-live="polite">
+      <div class="results-bar">
+        <span id="result-count"></span>
+        <label class="sort">
+          <span class="muted">Ordenar</span>
+          <select id="sort">
+            <option value="recent">Más recientes</option>
+            <option value="price-asc">Menor precio</option>
+            <option value="price-desc">Mayor precio</option>
+            <option value="m2-desc">Más m²</option>
+          </select>
+        </label>
+      </div>
+      <ul class="cards" id="cards"></ul>
+      <p class="empty" id="empty" hidden>No hay propiedades con esos filtros.</p>
+    </section>
+
+    <section class="map-wrap">
+      <div id="map" aria-label="Mapa de propiedades"></div>
+      <p class="map-note muted" id="map-note"></p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>¿Tenés una inmobiliaria en Zona Norte? Sumá tus propiedades al directorio.</p>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
