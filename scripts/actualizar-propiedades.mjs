@@ -23,6 +23,8 @@ const PARTIDO_DE = {
 //   `client` es el número de cliente que la web usa al pedir sus propiedades.
 // platform 'jsonld': webs que publican cada propiedad con datos estructurados
 //   (schema.org RealEstateListing) y las listan en su sitemap.
+// platform 'cliksi': webs armadas con Cliksi. El listado filtrado por partido trae
+//   precio, operación y ubicación; la ficha de cada propiedad, el resto.
 const FUENTES = [
   {
     id: 'dic', name: 'DIC Propiedades', phone: '(11) 4799-9581',
@@ -34,6 +36,14 @@ const FUENTES = [
     web: 'https://mieres.com.ar',
     platform: 'jsonld', sitemap: 'https://mieres.com.ar/sitemap.xml',
     pausaMs: 2000, // Crawl-delay de su robots.txt
+  },
+  {
+    id: 'ljramos', name: 'L.J. Ramos', phone: '(11) 4114-1000', // sucursal San Isidro
+    web: 'https://ljramos.com',
+    platform: 'cliksi', region: 'G.B.A. Zona Norte',
+    // Su web corta la lectura automática (desafío de AWS WAF) a las pocas páginas.
+    // No se esquiva: queda desactivada hasta tener su permiso o un feed de ellos.
+    desactivada: 'bloquea la lectura automática',
   },
 ];
 
@@ -59,6 +69,8 @@ const readJson = (url, fallback) => (existsSync(url) ? JSON.parse(readFileSync(u
 async function get(url) {
   const res = await fetch(url, { headers: { 'user-agent': USER_AGENT } });
   if (!res.ok) throw new Error(`${url} respondió ${res.status}`);
+  // Un 202 vacío con este encabezado es el desafío anti-robots de AWS: no hay datos.
+  if (res.headers.get('x-amzn-waf-action')) throw new Error(`${url} pidió verificar que no es un robot`);
   return res.text();
 }
 
@@ -279,9 +291,162 @@ function fromJsonld(o, fuente) {
   }];
 }
 
+// --- Webs Cliksi --------------------------------------------------------------
+const DIAS_CACHE_FICHA = 30; // la ficha cambia poco; precio y operación se leen del listado cada día
+
+function jsonldListings(html) {
+  return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+    .map(([, json]) => { try { return JSON.parse(json); } catch { return null; } })
+    .filter((j) => j?.['@type'] === 'RealEstateListing');
+}
+
+// Texto visible de la página, una línea por elemento.
+function textLines(html) {
+  return html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ')
+    .replace(/<[^>]+>/g, '\n')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+    .split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+}
+
+// La ficha muestra "valor / etiqueta" ("3 / Dormitorios", "174 m / 2 / Sup. Cubierta") y
+// listas de comodidades. Se corta en "Propiedades Similares" para no leer otras fichas.
+function parseCliksiFicha(html) {
+  const all = textLines(html);
+  const fin = all.indexOf('Propiedades Similares');
+  const lines = fin > 0 ? all.slice(0, fin) : all;
+  const ini = lines.indexOf('Detalles');
+  const det = ini >= 0 ? lines.slice(ini) : [];
+  const valor = (label) => {
+    for (let i = 1; i < det.length; i++) {
+      if (det[i] !== label) continue;
+      const v = det[i - 1] === '2' && /m$/.test(det[i - 2] || '') ? det[i - 2] : det[i - 1];
+      if (v !== label) return v;
+    }
+    return '';
+  };
+  const n = (label) => Number(valor(label).replace(/[^\d,]/g, '').replace(',', '.')) || 0;
+  const texto = lines.join(' ');
+  const u = det.indexOf('Ubicación');
+  return {
+    tipo: valor('Tipo'),
+    rooms: n('Ambientes'),
+    bedrooms: n('Dormitorios'),
+    bathrooms: n('Baños'),
+    garages: n('Garages') || n('Cocheras'),
+    coveredM2: n('Sup. Cubierta'),
+    totalM2: n('Sup. Total') || n('Sup. del Terreno'),
+    aEstrenar: norm(valor('Antigüedad')) === 'a estrenar',
+    expenses: Number(texto.match(/Expensas:?\s*\$\s*([\d.]+)/i)?.[1]?.replace(/\./g, '')) || 0,
+    aptoCredito: /apto (?:a |para )?cr[eé]dito/i.test(texto) && !/no apto (?:a |para )?cr[eé]dito/i.test(texto),
+    ubicacion: u >= 0 ? det.slice(u + 1, u + 5) : [],
+    items: det.map(norm),
+  };
+}
+
+async function fetchCliksi(fuente) {
+  const cacheUrl = new URL(`cache/${fuente.id}.json`, DATA_DIR);
+  const cache = readJson(cacheUrl, {});
+  // 1) Listado, partido por partido (15 por página).
+  const vistos = new Map();
+  for (const partido of PARTIDOS) {
+    const loc = `Argentina,${fuente.region},${norm(partido)}`.replace(/ /g, '+');
+    for (let page = 1; ; page++) {
+      await sleep(fuente.pausaMs || PAUSA_MS);
+      const html = await get(`${fuente.web}/propiedades?location%5B%5D=${encodeURI(loc)}&page=${page}`);
+      const nuevos = jsonldListings(html).filter((l) => l.url && !vistos.has(l.url));
+      for (const l of nuevos) vistos.set(l.url, { listing: l, partido });
+      if (!nuevos.length || page > 200) break;
+    }
+  }
+  console.log(`${fuente.name}: ${vistos.size} en el listado de la zona`);
+  // 2) Fichas: solo las nuevas o las leídas hace más de DIAS_CACHE_FICHA.
+  const vencida = Date.now() - DIAS_CACHE_FICHA * 864e5;
+  const nuevo = {};
+  const pendientes = [];
+  for (const [url, v] of vistos) {
+    const loc = norm(v.listing.about?.address?.addressLocality);
+    if (excluidas.includes(loc)) continue; // no hace falta abrir la ficha
+    if (cache[url] && cache[url].readAt > vencida) nuevo[url] = cache[url];
+    else pendientes.push(url);
+  }
+  const lote = pendientes.slice(0, MAX_PAGINAS_POR_CORRIDA);
+  console.log(`  ${lote.length} fichas para leer`);
+  let leidas = 0;
+  for (const url of lote) {
+    await sleep(fuente.pausaMs || PAUSA_MS);
+    try {
+      nuevo[url] = { readAt: Date.now(), ficha: parseCliksiFicha(await get(url)) };
+    } catch (err) {
+      console.error(`  ${url}: ${err.message}`);
+      if (cache[url]) nuevo[url] = cache[url];
+    }
+    if (++leidas % 100 === 0) {
+      console.log(`  ${leidas}/${lote.length}`);
+      mkdirSync(new URL('cache/', DATA_DIR), { recursive: true });
+      writeFileSync(cacheUrl, JSON.stringify(nuevo));
+    }
+  }
+  mkdirSync(new URL('cache/', DATA_DIR), { recursive: true });
+  writeFileSync(cacheUrl, JSON.stringify(nuevo));
+  return [...vistos].filter(([url]) => nuevo[url]).map(([url, v]) => ({ ...v, ficha: nuevo[url].ficha }));
+}
+
+function fromCliksi({ listing, partido, ficha }, fuente) {
+  const a = listing.about || {};
+  const nombre = norm(listing.name);
+  const rawLocality = a.address?.addressLocality || '';
+  const lugares = [rawLocality, ...ficha.ubicacion].map(norm);
+  if (lugares.some((l) => excluidas.includes(l))) return [];
+  if (excluidas.some((e) => new RegExp(`(?<!metros de |cerca de )\\b${e}\\b`).test(nombre))) return [];
+  const operation = { Sell: 'venta', LeaseOut: 'alquiler' }[String(listing.offers?.businessFunction || '').split('#').pop()];
+  if (!operation || /tempora|de verano/.test(nombre)) return [];
+
+  // "Libertador al Río" u otros barrios: se usa la localidad conocida o, si no, el partido.
+  const conocida = [rawLocality, ...ficha.ubicacion].map((l) => partidoDe.get(norm(ALIAS_LOCALIDAD[norm(l)] || l)))
+    .find((x) => x && x[0] === partido);
+  const locality = conocida ? conocida[1] : partido;
+  const type = TYPES[norm(ficha.tipo)] || TIPO_POR_NOMBRE.find(([re]) => re.test(norm(ficha.tipo)))?.[1] || 'otro';
+  const tiene = (...nombres) => nombres.some((x) => ficha.items.includes(x));
+  const round = (v) => (Number(v) ? Math.round(Number(v) * 1000) / 1000 : null);
+  const id = listing.url.match(/--(\d+)$/)?.[1] || listing.url;
+  const price = Number(listing.offers?.price);
+  return [{
+    id: `${fuente.id}-${id}-${operation}`,
+    agencyId: fuente.id,
+    title: listing.name.replace(/\s+/g, ' ').trim(),
+    operation, type,
+    typeLabel: type === 'otro' ? ficha.tipo : '',
+    locality, partido,
+    address: a.address?.streetAddress?.replace(/\s+/g, ' ').trim() || '',
+    lat: round(a.geo?.latitude), lng: round(a.geo?.longitude),
+    price: price > 0 ? price : null,
+    currency: listing.offers?.priceCurrency === 'USD' ? 'USD' : 'ARS',
+    expenses: ficha.expenses,
+    rooms: ficha.rooms || Number(a.numberOfRooms) || 0,
+    bedrooms: ficha.bedrooms || Number(a.numberOfBedrooms) || 0,
+    bathrooms: ficha.bathrooms || Number(a.numberOfBathroomsTotal) || 0,
+    coveredM2: ficha.coveredM2 || Number(a.floorSize?.value) || 0,
+    totalM2: ficha.totalM2 || ficha.coveredM2 || Number(a.floorSize?.value) || 0,
+    aptoCredito: ficha.aptoCredito,
+    features: {
+      cochera: ficha.garages > 0 || tiene('cochera', 'garage'),
+      pileta: tiene('piscina', 'pileta', 'piscina descubierta', 'piscina climatizada'),
+      jardin: tiene('jardin', 'patio', 'parque'),
+      balcon: tiene('balcon', 'terraza'),
+      amenities: tiene('sum', 'gimnasio', 'solarium', 'amenities'),
+      mascotas: operation === 'alquiler' && tiene('apto mascotas', 'acepta mascotas', 'permite mascotas'),
+      aEstrenar: ['casa', 'departamento', 'ph'].includes(type) && ficha.aEstrenar,
+    },
+    url: listing.url,
+    publishedAt: listing.datePosted || '',
+    sourceId: id,
+  }];
+}
+
 const PLATAFORMAS = {
   mediacore: { fetch: fetchMediacore, map: fromTokko },
   jsonld: { fetch: fetchJsonld, map: fromJsonld },
+  cliksi: { fetch: fetchCliksi, map: fromCliksi },
 };
 
 async function main() {
@@ -289,9 +454,14 @@ async function main() {
   const agencies = [];
   const properties = [];
   const errores = [];
-  for (const fuente of FUENTES) {
+  for (const fuente of FUENTES.filter((f) => !f.desactivada)) {
     agencies.push({ id: fuente.id, name: fuente.name, phone: fuente.phone, web: fuente.web, email: '' });
     const plataforma = PLATAFORMAS[fuente.platform];
+    // SOLO=ljramos actualiza una sola inmobiliaria y deja las demás como estaban (para probar).
+    if (process.env.SOLO && process.env.SOLO !== fuente.id) {
+      properties.push(...anterior.properties.filter((p) => p.agencyId === fuente.id));
+      continue;
+    }
     try {
       const crudas = await plataforma.fetch(fuente);
       const propias = crudas.flatMap((o) => plataforma.map(o, fuente));
