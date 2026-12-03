@@ -1,5 +1,6 @@
 // DATOS DE EJEMPLO — inmobiliarias y propiedades ficticias, generadas por
-// scripts/generar-datos-demo.mjs. Reemplazar por datos reales (ver README.md).
+// scripts/generar-datos-demo.mjs. Se muestran solo mientras no haya una planilla
+// configurada en js/config.js (ver README.md).
 window.DIRECTORIO_DATA = {
   "agencies": [
     {

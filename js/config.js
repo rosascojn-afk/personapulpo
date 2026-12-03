@@ -10,6 +10,11 @@ window.DIRECTORIO_CONFIG = {
   // Centro inicial del mapa: Zona Norte del GBA.
   center: { lat: -34.45, lng: -58.62 },
   zoom: 11,
-  // Mostrar el aviso de "versión de prueba". Ponerlo en false al cargar datos reales.
-  demo: true,
+  // Links de la planilla de Google Sheets publicada como CSV (Archivo → Compartir →
+  // Publicar en la web → elegir la hoja → "Valores separados por comas"). Uno por hoja.
+  // Si quedan vacíos, la página muestra los datos de ejemplo de js/data.js.
+  sheets: {
+    inmobiliarias: '',
+    propiedades: '',
+  },
 };
