@@ -11,6 +11,7 @@ permissions:
 jobs:
   actualizar:
     runs-on: ubuntu-latest
+    timeout-minutes: 120 # la primera lectura de una web nueva puede tardar más de una hora
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,6 +22,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/propiedades.json
+          git add data/
           git diff --cached --quiet || git commit -m "Actualizar propiedades"
           git push

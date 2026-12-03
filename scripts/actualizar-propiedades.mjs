@@ -4,20 +4,36 @@
 //
 // Solo se guardan datos básicos (precio, ambientes, superficie, ubicación). No se
 // copian fotos ni descripciones: cada propiedad linkea a la publicación original.
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 // --- Zona ---------------------------------------------------------------------
 const PARTIDOS = ['Vicente López', 'San Isidro', 'San Fernando', 'Tigre'];
 const LOCALIDADES_EXCLUIDAS = ['Nordelta', 'Benavidez', 'Villa Adelina'];
 
+// Partido de cada localidad, para las webs que solo informan la localidad.
+const PARTIDO_DE = {
+  'Vicente López': ['Vicente López', 'Olivos', 'Florida', 'Florida Oeste', 'Munro', 'Carapachay', 'La Lucila', 'Villa Martelli'],
+  'San Isidro': ['San Isidro', 'Martínez', 'Acassuso', 'Beccar', 'Boulogne', 'Villa Adelina', 'La Horqueta', 'Las Lomas de San Isidro', 'Lomas de San Isidro', 'Bajo San Isidro'],
+  'San Fernando': ['San Fernando', 'Victoria', 'Virreyes'],
+  'Tigre': ['Tigre', 'Nordelta', 'Benavídez', 'Don Torcuato', 'General Pacheco', 'Rincón de Milberg', 'El Talar', 'Troncos del Talar', 'Ricardo Rojas', 'Dique Luján', 'Delta'],
+};
+
 // --- Inmobiliarias ------------------------------------------------------------
 // platform 'mediacore': webs armadas por MediaCore sobre Tokko Broker.
-// `client` es el número de cliente que la web usa al pedir sus propiedades.
+//   `client` es el número de cliente que la web usa al pedir sus propiedades.
+// platform 'jsonld': webs que publican cada propiedad con datos estructurados
+//   (schema.org RealEstateListing) y las listan en su sitemap.
 const FUENTES = [
   {
     id: 'dic', name: 'DIC Propiedades', phone: '(11) 4799-9581',
     web: 'https://www.dicpropiedades.com.ar',
     platform: 'mediacore', client: 17,
+  },
+  {
+    id: 'mieres', name: 'Mieres Propiedades', phone: '(11) 4743-2222',
+    web: 'https://mieres.com.ar',
+    platform: 'jsonld', sitemap: 'https://mieres.com.ar/sitemap.xml',
+    pausaMs: 2000, // Crawl-delay de su robots.txt
   },
 ];
 
@@ -31,10 +47,20 @@ const PAUSA_MS = 1500; // entre pedidos, para no cargar el servidor de nadie
 const POR_PAGINA = 100;
 const USER_AGENT = 'InmobiliariasZonaNorteBot/1.0 (+https://github.com/rosascojn-afk/personapulpo)';
 
-const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const partidos = PARTIDOS.map(norm);
 const excluidas = LOCALIDADES_EXCLUIDAS.map(norm);
+const partidoDe = new Map(Object.entries(PARTIDO_DE).flatMap(([p, locs]) => locs.map((l) => [norm(l), [p, l]])));
+const DATA_DIR = new URL('../data/', import.meta.url);
+
+const readJson = (url, fallback) => (existsSync(url) ? JSON.parse(readFileSync(url, 'utf8')) : fallback);
+
+async function get(url) {
+  const res = await fetch(url, { headers: { 'user-agent': USER_AGENT } });
+  if (!res.ok) throw new Error(`${url} respondió ${res.status}`);
+  return res.text();
+}
 
 async function mediacorePage(client, offset) {
   const url = `https://api.mediacore.app/api/owner/tokko-propiedades/search/?limit=${POR_PAGINA}&offset=${offset}&order-by=id&order=desc&client=${client}`;
@@ -119,23 +145,164 @@ function fromTokko(o, fuente) {
   });
 }
 
-const PLATAFORMAS = { mediacore: { fetch: fetchMediacore, map: fromTokko } };
+// --- Webs con datos estructurados (schema.org) ---------------------------------
+// Abre una página por propiedad, así que guarda lo leído en data/cache/<id>.json y en
+// las corridas siguientes solo vuelve a abrir las que el sitemap marca como cambiadas.
+const MAX_PAGINAS_POR_CORRIDA = Number(process.env.MAX_PAGINAS) || 2500; // MAX_PAGINAS=40 para probar
+
+async function sitemapUrls(url) {
+  const xml = await get(url);
+  const entries = [...xml.matchAll(/<(sitemap|url)>([\s\S]*?)<\/\1>/g)].map(([, kind, body]) => ({
+    kind,
+    loc: body.match(/<loc>\s*([^<\s]+)\s*<\/loc>/)?.[1],
+    lastmod: body.match(/<lastmod>\s*([^<\s]+)\s*<\/lastmod>/)?.[1] || '',
+  }));
+  const urls = entries.filter((e) => e.kind === 'url');
+  for (const child of entries.filter((e) => e.kind === 'sitemap' && /propiedad/i.test(e.loc))) {
+    await sleep(PAUSA_MS);
+    urls.push(...(await sitemapUrls(child.loc)));
+  }
+  return urls;
+}
+
+function parseListing(html) {
+  const listing = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+    .map(([, json]) => { try { return JSON.parse(json); } catch { return null; } })
+    .find((j) => j?.['@type'] === 'RealEstateListing');
+  if (!listing) return null;
+  const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ')
+    .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+  const area = (label) => Number(text.match(new RegExp(`${label}\\s*:?\\s*([\\d.,]+)`, 'i'))?.[1]?.replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')) || 0;
+  const a = listing.about || {};
+  return {
+    url: listing.url,
+    name: listing.name || '',
+    datePosted: listing.datePosted || '',
+    rooms: Number(a.numberOfRooms) || 0,
+    bedrooms: Number(a.numberOfBedrooms) || 0,
+    bathrooms: Number(a.numberOfBathroomsTotal) || 0,
+    floorSize: Number(a.floorSize?.value) || 0,
+    coveredM2: area('(?:Sup\\.|Superficie) Cubierta'),
+    totalM2: area('(?:Sup\\.|Superficie) (?:Total|(?:del )?Terreno)'),
+    locality: a.address?.addressLocality || '',
+    lat: Number(a.geo?.latitude) || null,
+    lng: Number(a.geo?.longitude) || null,
+    amenities: (a.amenityFeature || []).filter((f) => f.value).map((f) => f.name),
+    price: Number(listing.offers?.price) || null,
+    currency: listing.offers?.priceCurrency || '',
+    business: String(listing.offers?.businessFunction || '').split('#').pop(),
+    expenses: Number(text.match(/Expensas\s*:?\s*\$?\s*([\d.]+)/i)?.[1]?.replace(/\./g, '')) || 0,
+    aptoCredito: /apto (?:a )?cr[eé]dito/i.test(text) && !/no apto (?:a )?cr[eé]dito/i.test(text),
+  };
+}
+
+async function fetchJsonld(fuente) {
+  const cacheUrl = new URL(`cache/${fuente.id}.json`, DATA_DIR);
+  const cache = readJson(cacheUrl, {});
+  const urls = (await sitemapUrls(fuente.sitemap)).filter((u) => /\/propiedad\//.test(u.loc));
+  const pendientes = urls.filter((u) => cache[u.loc]?.lastmod !== u.lastmod).slice(0, MAX_PAGINAS_POR_CORRIDA);
+  console.log(`${fuente.name}: ${urls.length} en el sitemap, ${pendientes.length} para leer`);
+  const nuevo = {};
+  for (const u of urls) if (cache[u.loc]) nuevo[u.loc] = cache[u.loc]; // las que ya no están, se van
+  let leidas = 0;
+  for (const u of pendientes) {
+    await sleep(fuente.pausaMs || PAUSA_MS);
+    try {
+      const item = parseListing(await get(u.loc));
+      if (item) nuevo[u.loc] = { lastmod: u.lastmod, item };
+    } catch (err) {
+      console.error(`  ${u.loc}: ${err.message}`);
+    }
+    if (++leidas % 100 === 0) {
+      console.log(`  ${leidas}/${pendientes.length}`);
+      mkdirSync(new URL('cache/', DATA_DIR), { recursive: true });
+      writeFileSync(cacheUrl, JSON.stringify(nuevo)); // si se corta, no se pierde lo leído
+    }
+  }
+  mkdirSync(new URL('cache/', DATA_DIR), { recursive: true });
+  writeFileSync(cacheUrl, JSON.stringify(nuevo));
+  return Object.values(nuevo).map((c) => c.item);
+}
+
+const TIPO_POR_NOMBRE = [
+  [/\bph\b/, 'ph'], [/departamento|monoambiente|duplex|triplex|semipiso|piso\b/, 'departamento'],
+  [/\bcasa|chalet/, 'casa'], [/lote|terreno/, 'lote'],
+];
+
+function fromJsonld(o, fuente) {
+  // "Nordelta, Puerto Escondido", "Olivos-Vias/Maipu", "Countries/B.Cerrado (General Pacheco), La Comarca":
+  // se busca la primera parte conocida.
+  const segmentos = o.locality.replace(/\(([^)]*)\)/g, ',$1,').split(/[,|/-]/).map((s) => s.trim()).filter(Boolean);
+  if (segmentos.some((s) => excluidas.includes(norm(s)))) return [];
+  const [partido, locality] = segmentos.map((s) => partidoDe.get(norm(s))).find(Boolean) || [];
+  if (!partido || !partidos.includes(norm(partido))) return [];
+  const operation = { Sell: 'venta', LeaseOut: 'alquiler' }[o.business];
+  const nombre = norm(o.name);
+  if (!operation || /tempora|de verano/.test(nombre)) return [];
+  // La localidad a veces dice solo "Tigre" pero el título aclara que es en una localidad excluida.
+  // "a metros de Nordelta" no cuenta: la propiedad está afuera.
+  if (excluidas.some((e) => new RegExp(`(?<!metros de |cerca de )\\b${e}\\b`).test(nombre))) return [];
+
+  const type = TIPO_POR_NOMBRE.find(([re]) => re.test(nombre))?.[1] || 'otro';
+  const amenities = o.amenities;
+  const id = o.url.match(/\/propiedad\/(\d+)/)?.[1] || o.url;
+  // No se sabe si las coordenadas son exactas: se redondean (~100 m).
+  const round = (n) => (n ? Math.round(n * 1000) / 1000 : null);
+  return [{
+    id: `${fuente.id}-${id}-${operation}`,
+    agencyId: fuente.id,
+    title: o.name,
+    operation, type,
+    typeLabel: type === 'otro' ? (o.name.split(/\s+/)[0] || '') : '',
+    locality, partido,
+    address: '',
+    lat: round(o.lat), lng: round(o.lng),
+    price: o.price > 0 ? o.price : null,
+    currency: o.currency === 'USD' ? 'USD' : 'ARS',
+    expenses: o.expenses,
+    rooms: o.rooms, bedrooms: o.bedrooms, bathrooms: o.bathrooms,
+    coveredM2: o.coveredM2 || o.floorSize,
+    totalM2: o.totalM2 || o.floorSize,
+    aptoCredito: o.aptoCredito,
+    features: {
+      cochera: hasTag(amenities, 'cochera', 'garage', 'cochera cubierta', 'cochera descubierta'),
+      pileta: hasTag(amenities, 'pileta', 'piscina', 'pileta comunitaria'),
+      jardin: hasTag(amenities, 'jardin', 'patio', 'parque'),
+      balcon: hasTag(amenities, 'balcon', 'terraza'),
+      amenities: hasTag(amenities, 'sum', 'gimnasio', 'solarium', 'amenities'),
+      mascotas: operation === 'alquiler' && hasTag(amenities, 'apto mascotas', 'permite mascotas', 'acepta mascotas'),
+      aEstrenar: hasTag(amenities, 'a estrenar', 'en construccion') || /a estrenar/.test(nombre),
+    },
+    url: o.url,
+    publishedAt: o.datePosted,
+    sourceId: id,
+  }];
+}
+
+const PLATAFORMAS = {
+  mediacore: { fetch: fetchMediacore, map: fromTokko },
+  jsonld: { fetch: fetchJsonld, map: fromJsonld },
+};
 
 async function main() {
+  const anterior = readJson(new URL('propiedades.json', DATA_DIR), { properties: [] });
   const agencies = [];
   const properties = [];
   const errores = [];
   for (const fuente of FUENTES) {
+    agencies.push({ id: fuente.id, name: fuente.name, phone: fuente.phone, web: fuente.web, email: '' });
     const plataforma = PLATAFORMAS[fuente.platform];
     try {
       const crudas = await plataforma.fetch(fuente);
       const propias = crudas.flatMap((o) => plataforma.map(o, fuente));
       console.log(`${fuente.name}: ${crudas.length} publicadas, ${propias.length} en la zona`);
-      agencies.push({ id: fuente.id, name: fuente.name, phone: fuente.phone, web: fuente.web, email: '' });
       properties.push(...propias);
     } catch (err) {
+      // Se muestran los datos de la corrida anterior hasta que la fuente vuelva a andar.
+      const previas = anterior.properties.filter((p) => p.agencyId === fuente.id);
+      properties.push(...previas);
       errores.push(`${fuente.name}: ${err.message}`);
-      console.error(`${fuente.name}: ERROR ${err.message}`);
+      console.error(`${fuente.name}: ERROR ${err.message} (se conservan ${previas.length} propiedades anteriores)`);
     }
   }
   if (!properties.length) {
@@ -143,8 +310,8 @@ async function main() {
     console.error('No se obtuvo ninguna propiedad; no se actualiza el archivo.');
     process.exit(1);
   }
-  mkdirSync(new URL('../data/', import.meta.url), { recursive: true });
-  writeFileSync(new URL('../data/propiedades.json', import.meta.url), JSON.stringify({
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(new URL('propiedades.json', DATA_DIR), JSON.stringify({
     generatedAt: new Date().toISOString(),
     zone: { partidos: PARTIDOS, excluded: LOCALIDADES_EXCLUIDAS },
     errors: errores,

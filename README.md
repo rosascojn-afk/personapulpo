@@ -6,7 +6,7 @@ portada con búsqueda y accesos rápidos, listado con filtros (apto crédito, op
 inmobiliaria, precio, ambientes, cochera, pileta, etc.) y mapa sincronizado con el listado.
 
 Las propiedades se toman de las webs públicas de las inmobiliarias una vez por día (ver "De dónde salen
-las propiedades"). Hoy incluye a **DIC Propiedades**.
+las propiedades"). Hoy incluye a **DIC Propiedades** y **Mieres Propiedades**.
 
 ## Cómo verlo
 
@@ -37,12 +37,20 @@ su publicación en la web de la inmobiliaria. Si la inmobiliaria publica una dir
 la ubicación también se redondea (~100 m). La dirección exacta que algunas plataformas envían aparte nunca se usa.
 
 **Plataformas.** Muchas inmobiliarias no tienen una web propia sino armada por un proveedor, y todas las de
-un mismo proveedor funcionan igual. Hoy está soportado **MediaCore** (webs sobre Tokko Broker), que es el que
-usa DIC. Sumar otra inmobiliaria con MediaCore es agregar una línea en `FUENTES` con su número de `client`.
-Para otros proveedores hay que escribir un lector nuevo en `PLATAFORMAS`.
+un mismo proveedor funcionan igual. Hay dos lectores en `PLATAFORMAS`:
+
+- **`mediacore`** (webs de MediaCore sobre Tokko Broker, como DIC): una sola consulta trae todo. Sumar otra
+  inmobiliaria con MediaCore es agregar una línea en `FUENTES` con su número de `client`.
+- **`jsonld`** (webs que publican cada propiedad con datos estructurados schema.org y las listan en su
+  sitemap, como Mieres): abre una página por propiedad, con la pausa que pida su `robots.txt`. Guarda lo
+  leído en `data/cache/` y en las corridas siguientes solo vuelve a abrir las que el sitemap marca como
+  cambiadas, así que la primera lectura tarda (Mieres: ~1 hora) y las siguientes, minutos.
+
+Para webs que no encajan en ninguno, hay que escribir un lector nuevo.
 
 **Aviso legal.** Las inmobiliarias no autorizaron esta descarga. El `robots.txt` de DIC permite leer su web,
-pero los datos se toman del servicio que usa su web, no de las páginas. Para bajar el riesgo: se hace una sola
+pero los datos se toman del servicio que usa su web, no de las páginas. El de Mieres permite expresamente
+que lo lean bots, y se respeta su pausa de 2 segundos. Para bajar el riesgo: se hace una sola
 pasada por día con pausas entre pedidos, el programa se identifica con un User-Agent que apunta a este repo,
 y si una inmobiliaria pide no aparecer, se la saca de `FUENTES`.
 
