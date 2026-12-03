@@ -3,23 +3,30 @@
   const useSheets = Boolean(cfg.sheets?.inmobiliarias && cfg.sheets?.propiedades);
   const banner = document.getElementById('demo-banner');
 
-  if (!useSheets) {
-    banner.hidden = false;
-    start(window.DIRECTORIO_DATA);
-  } else {
-    loadFromSheets(cfg.sheets).then((data) => {
+  // Fuentes de datos, en orden: archivo generado, planilla, datos de ejemplo.
+  async function loadData() {
+    if (cfg.dataUrl) {
+      const res = await fetch(cfg.dataUrl, { cache: 'no-cache' }).catch(() => null);
+      if (res?.ok) return res.json();
+    }
+    if (useSheets) {
+      const data = await loadFromSheets(cfg.sheets);
       if (data.warnings.length) {
         console.warn(`Planilla: ${data.warnings.length} aviso(s)\n` + data.warnings.join('\n'));
       }
-      start(data);
-    }).catch((err) => {
-      banner.textContent = `${err.message} Revisá los links de la planilla en js/config.js.`;
-      banner.hidden = false;
-      start({ agencies: [], properties: [] });
-    });
+      return data;
+    }
+    banner.hidden = false;
+    return window.DIRECTORIO_DATA;
   }
 
-  function start({ agencies, properties, warnings = [] }) {
+  loadData().then(start).catch((err) => {
+    banner.textContent = `${err.message} Revisá los links de la planilla en js/config.js.`;
+    banner.hidden = false;
+    start({ agencies: [], properties: [] });
+  });
+
+  function start({ agencies, properties, warnings = [], generatedAt }) {
     const agencyById = new Map(agencies.map((a) => [a.id, a]));
     const FEATURES = ['cochera', 'pileta', 'jardin', 'balcon', 'amenities', 'mascotas', 'aEstrenar'];
     const FEATURE_LABELS = {
@@ -27,6 +34,12 @@
       amenities: 'Amenities', mascotas: 'Mascotas', aEstrenar: 'A estrenar',
     };
     const TYPE_LABELS = { casa: 'Casa', departamento: 'Departamento', ph: 'PH', lote: 'Lote' };
+    const typeLabel = (p) => TYPE_LABELS[p.type] || p.typeLabel || 'Otro';
+
+    if (generatedAt) {
+      document.getElementById('updated').textContent =
+        `Propiedades actualizadas el ${new Date(generatedAt).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' })}.`;
+    }
 
     const form = document.getElementById('filters');
     const cardsEl = document.getElementById('cards');
@@ -37,7 +50,8 @@
     let selectedId = null;
 
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const fmtPrice = (p) => `${p.currency === 'USD' ? 'US$' : '$'} ${p.price.toLocaleString('es-AR')}`;
+    const fmtPrice = (p) => (p.price == null ? 'Consultar precio'
+      : `${p.currency === 'USD' ? 'US$' : '$'} ${p.price.toLocaleString('es-AR')}`);
     const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
     // --- Cifras de la portada ---
@@ -89,7 +103,7 @@
       if (f.rooms && p.rooms < Number(f.rooms)) return false;
       if (f.priceMin || f.priceMax) {
         // El rango de precio aplica solo a la moneda elegida.
-        if (p.currency !== (f.currency || 'USD')) return false;
+        if (p.price == null || p.currency !== (f.currency || 'USD')) return false;
         if (f.priceMin && p.price < Number(f.priceMin)) return false;
         if (f.priceMax && p.price > Number(f.priceMax)) return false;
       }
@@ -103,9 +117,10 @@
     }
 
     const SORTS = {
-      recent: (a, b) => b.publishedAt.localeCompare(a.publishedAt),
-      'price-asc': (a, b) => a.currency.localeCompare(b.currency) || a.price - b.price,
-      'price-desc': (a, b) => b.currency.localeCompare(a.currency) || b.price - a.price,
+      recent: (a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''),
+      // Sin precio ("Consultar") siempre al final.
+      'price-asc': (a, b) => (a.price == null) - (b.price == null) || a.currency.localeCompare(b.currency) || a.price - b.price,
+      'price-desc': (a, b) => (a.price == null) - (b.price == null) || b.currency.localeCompare(a.currency) || b.price - a.price,
       'm2-desc': (a, b) => (b.coveredM2 || b.totalM2) - (a.coveredM2 || a.totalM2),
     };
 
@@ -114,6 +129,10 @@
 
     function specs(p) {
       if (p.type === 'lote') return p.totalM2 ? `${m2(p.totalM2)} m² de terreno` : '';
+      if (p.type === 'otro' && !p.rooms) {
+        const area = p.coveredM2 || p.totalM2;
+        return area ? `${m2(area)} m²` : '';
+      }
       return [
         p.rooms && `${p.rooms} amb.`,
         p.bedrooms && `${p.bedrooms} dorm.`,
@@ -145,7 +164,7 @@
         <div class="thumb type-${p.type}">
           <span class="op ${p.operation}">${p.operation === 'venta' ? 'Venta' : 'Alquiler'}</span>
           ${p.aptoCredito ? '<span class="tag credito">Apto crédito</span>' : ''}
-          <span class="type">${TYPE_LABELS[p.type]}</span>
+          <span class="type">${esc(typeLabel(p))}</span>
         </div>
         <div class="body">
           <div class="price">${esc(fmtPrice(p))}${p.expenses ? ` <small class="muted">+ $ ${p.expenses.toLocaleString('es-AR')} expensas</small>` : ''}</div>

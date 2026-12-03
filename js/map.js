@@ -5,6 +5,7 @@
   const cfg = window.DIRECTORIO_CONFIG;
 
   function shortPrice(p) {
+    if (p.price == null) return 'Consultar';
     const sym = p.currency === 'USD' ? 'US$' : '$';
     if (p.price >= 1e6) return `${sym}${(p.price / 1e6).toFixed(p.price % 1e6 ? 1 : 0)}M`;
     if (p.price >= 1e3) return `${sym}${Math.round(p.price / 1e3)}k`;

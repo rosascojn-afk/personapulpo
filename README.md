@@ -1,11 +1,11 @@
 # Inmobiliarias Zona Norte
 
-Landing que reúne las ofertas de todas las inmobiliarias de Zona Norte (GBA) en un solo lugar:
+Landing que reúne las propiedades de las inmobiliarias de San Isidro, San Fernando y Tigre en un solo lugar:
 portada con búsqueda y accesos rápidos, listado con filtros (apto crédito, operación, tipo, localidad,
 inmobiliaria, precio, ambientes, cochera, pileta, etc.) y mapa sincronizado con el listado.
 
-> Mientras no haya una planilla configurada, la página muestra **datos de ejemplo** (inmobiliarias ficticias)
-> con un aviso. Para cargar datos reales, ver "Cargar propiedades con la planilla".
+Las propiedades se toman de las webs públicas de las inmobiliarias una vez por día (ver "De dónde salen
+las propiedades"). Hoy incluye a **DIC Propiedades**.
 
 ## Cómo verlo
 
@@ -19,7 +19,37 @@ python3 -m http.server 8000
 
 Se puede publicar tal cual en GitHub Pages, Netlify, Vercel, etc.
 
-## Cargar propiedades con la planilla
+## De dónde salen las propiedades
+
+`scripts/actualizar-propiedades.mjs` recorre las webs de las inmobiliarias de su lista `FUENTES`, se
+queda con las propiedades de la zona (`PARTIDOS`, sin `LOCALIDADES_EXCLUIDAS`) y genera
+`data/propiedades.json`, que es lo que muestra la página.
+
+- **Se actualiza solo todos los días** con GitHub Actions (`.github/workflows/actualizar-propiedades.yml`).
+  Para actualizar en el momento: pestaña *Actions* del repo → *Actualizar propiedades* → *Run workflow*.
+- **A mano:** `node scripts/actualizar-propiedades.mjs` (Node 22 o más nuevo).
+- Si una inmobiliaria falla, las demás se actualizan igual. Si fallan todas, se conservan los datos del día anterior.
+
+**Qué se guarda y qué no.** Solo datos básicos: precio, operación, tipo, ambientes, superficie, dirección
+publicada, coordenadas y características. **No se copian fotos ni descripciones**: cada propiedad linkea a
+su publicación en la web de la inmobiliaria. Si la inmobiliaria publica una dirección aproximada, en el mapa
+la ubicación también se redondea (~100 m). La dirección exacta que algunas plataformas envían aparte nunca se usa.
+
+**Plataformas.** Muchas inmobiliarias no tienen una web propia sino armada por un proveedor, y todas las de
+un mismo proveedor funcionan igual. Hoy está soportado **MediaCore** (webs sobre Tokko Broker), que es el que
+usa DIC. Sumar otra inmobiliaria con MediaCore es agregar una línea en `FUENTES` con su número de `client`.
+Para otros proveedores hay que escribir un lector nuevo en `PLATAFORMAS`.
+
+**Aviso legal.** Las inmobiliarias no autorizaron esta descarga. El `robots.txt` de DIC permite leer su web,
+pero los datos se toman del servicio que usa su web, no de las páginas. Para bajar el riesgo: se hace una sola
+pasada por día con pausas entre pedidos, el programa se identifica con un User-Agent que apunta a este repo,
+y si una inmobiliaria pide no aparecer, se la saca de `FUENTES`.
+
+## Cargar propiedades con la planilla (alternativa)
+
+Si no hay `data/propiedades.json`, la página puede leer una planilla de Google Sheets. Sin ninguna de las
+dos, muestra datos de ejemplo (inmobiliarias ficticias) con un aviso.
+
 
 Las propiedades se cargan en una planilla de Google Sheets y la página la lee cada vez que alguien la abre:
 no hay que tocar código para agregar, cambiar o borrar propiedades.
@@ -60,7 +90,9 @@ Si la key falla, el sitio vuelve solo a OpenStreetMap.
 | Archivo | Qué hace |
 |---|---|
 | `index.html` | Portada, filtros, listado y mapa |
-| `js/config.js` | Links de la planilla, API key de Google Maps, centro del mapa |
+| `js/config.js` | Archivo de datos, links de la planilla, API key de Google Maps, centro del mapa |
+| `data/propiedades.json` | Propiedades reales, generadas por el script de actualización |
+| `scripts/actualizar-propiedades.mjs` | Descarga y filtra las propiedades de las inmobiliarias |
 | `js/data.js` | Datos de ejemplo (se usan mientras no haya planilla configurada) |
 | `js/sheets.js` | Lee la planilla de Google Sheets y valida cada fila |
 | `js/map.js` | Mapa: Google Maps o Leaflet, con agrupación de marcadores |
@@ -92,17 +124,10 @@ Los filtros quedan en la URL (`?aptoCredito=on&locality=Pilar`), así que una b�
 }
 ```
 
-## Datos reales: lo que falta resolver
+## Lo que falta
 
-La parte difícil no es la página, es **conseguir y mantener los datos**:
-
-- **No existe una base pública** de todas las inmobiliarias y sus propiedades.
-- **Scrapear portales** (Zonaprop, Argenprop, MercadoLibre) viola sus términos de uso y se rompe seguido.
-- Opciones viables:
-  - **Que cada inmobiliaria cargue o exporte sus propiedades.** Muchas usan CRMs como Tokko Broker,
-    que ofrecen API o feeds XML. Integrar esos feeds es lo más escalable.
-  - **Carga manual en la planilla** (ver arriba) para arrancar con pocas inmobiliarias.
-- **"Apto crédito"** lo declara la inmobiliaria. Conviene mostrarlo como "informado por la inmobiliaria".
-- Hacen falta **coordenadas** de cada propiedad para el mapa. La planilla explica cómo copiarlas de Google Maps;
-  sin coordenadas, la propiedad aparece igual en el listado.
-- Con cientos o miles de propiedades, el filtrado y los datos tienen que pasar a un backend con base de datos.
+- **Sumar inmobiliarias.** Cada web nueva hay que revisarla: si usa MediaCore es una línea; si usa otro
+  proveedor, un lector nuevo.
+- **Mantenimiento.** Si una inmobiliaria cambia de proveedor de web, su lectura deja de funcionar. La pestaña
+  *Actions* del repo muestra en rojo los días que falló.
+- **"Apto crédito"** es lo que informa la inmobiliaria; muchas propiedades figuran como "no especificado".

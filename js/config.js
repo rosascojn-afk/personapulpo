@@ -10,9 +10,12 @@ window.DIRECTORIO_CONFIG = {
   // Centro inicial del mapa: Zona Norte del GBA.
   center: { lat: -34.45, lng: -58.62 },
   zoom: 11,
+  // Archivo generado por scripts/actualizar-propiedades.mjs con las propiedades de las
+  // webs de las inmobiliarias. Es la fuente principal; si no existe, se usa la planilla.
+  dataUrl: 'data/propiedades.json',
   // Links de la planilla de Google Sheets publicada como CSV (Archivo → Compartir →
   // Publicar en la web → elegir la hoja → "Valores separados por comas"). Uno por hoja.
-  // Si quedan vacíos, la página muestra los datos de ejemplo de js/data.js.
+  // Si no hay archivo de datos ni planilla, la página muestra los datos de ejemplo de js/data.js.
   sheets: {
     inmobiliarias: '',
     propiedades: '',
