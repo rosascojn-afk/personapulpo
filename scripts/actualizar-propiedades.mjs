@@ -27,6 +27,8 @@ const PARTIDO_DE = {
 //   propiedad (atributo data-info). Las fichas salen del sitemap.
 // platform 'tokkoweb': la web estándar que da Tokko Broker (*.tuinmobiliaria.com.ar o dominio
 //   propio). Se recorre el listado completo y se lee cada ficha.
+// platform 'gam': webs hechas por GAM sobre Tokko. Su propio listado (/api/getprops)
+//   devuelve las publicaciones de Tokko de a 9; se usa el mismo mapeo que DIC.
 // platform 'cliksi': webs armadas con Cliksi. El listado filtrado por partido trae
 //   precio, operación y ubicación; la ficha de cada propiedad, el resto.
 const FUENTES = [
@@ -61,6 +63,11 @@ const FUENTES = [
     id: 'myhome', name: 'My Home Propiedades', phone: '(11) 4798-4711',
     web: 'https://www.my-home.com.ar',
     platform: 'tokkoweb',
+  },
+  {
+    id: 'zarate', name: 'Zárate Gestión Inmobiliaria', phone: '(11) 4793-2605',
+    web: 'https://www.zaratepropiedades.ar',
+    platform: 'gam', listado: '/buscar/propiedades-disponibles-en-zarate-gestion-inmobiliaria',
   },
   {
     id: 'ljramos', name: 'L.J. Ramos', phone: '(11) 4114-1000', // sucursal San Isidro
@@ -387,6 +394,35 @@ async function fetchTokkoHtml(fuente) {
   mkdirSync(new URL('cache/', DATA_DIR), { recursive: true });
   writeFileSync(cacheUrl, JSON.stringify(nuevo));
   return Object.values(nuevo).map((c) => ({ ...c.item, _url: c.url }));
+}
+
+// --- Webs GAM ---------------------------------------------------------------------
+// Se pide igual que lo hace la página: primero el listado (abre la sesión) y después
+// /api/getprops con los mismos filtros. Solo se guardan los campos que usa fromTokko.
+async function fetchGam(fuente) {
+  const pagina = await fetch(`${fuente.web}${fuente.listado}`, { headers: { 'user-agent': USER_AGENT } });
+  if (!pagina.ok) throw new Error(`${fuente.web} respondió ${pagina.status}`);
+  const cookie = pagina.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const location = fuente.listado.match(/-en-([^/]+)$/)?.[1] || '';
+  const filtros = {
+    tipo: 'propiedades', operacion: 'disponibles', dormitorios: 0, banios: 0, ambientes: 0, cochera: 0,
+    superficie: 0, cubierto: 0, precio: 0, location, idlocation: '', order: '', orden: '',
+  };
+  const todas = [];
+  for (let offset = 0; offset < 5000;) {
+    await sleep(fuente.pausaMs || PAUSA_MS);
+    const qs = new URLSearchParams(Object.entries({ ...filtros, offset }).map(([k, v]) => [`filtros[${k}]`, String(v)]));
+    const res = await fetch(`${fuente.web}/api/getprops?${qs}`, {
+      headers: { 'user-agent': USER_AGENT, 'x-requested-with': 'XMLHttpRequest', cookie },
+    });
+    if (!res.ok) throw new Error(`${fuente.web}/api/getprops respondió ${res.status}`);
+    const data = await res.json();
+    const objetos = data.objects || [];
+    todas.push(...objetos.map((o) => ({ ...recorteTokko(o), _url: `${fuente.web}/propiedad/${o.id}` })));
+    offset += objetos.length;
+    if (!objetos.length || offset >= (data.meta?.total_count || 0)) break;
+  }
+  return todas;
 }
 
 // --- Web estándar de Tokko -----------------------------------------------------
@@ -730,6 +766,7 @@ const PLATAFORMAS = {
   cliksi: { fetch: fetchCliksi, map: fromCliksi },
   tokkohtml: { fetch: fetchTokkoHtml, map: fromTokko },
   tokkoweb: { fetch: fetchTokkoWeb, map: fromTokkoWeb },
+  gam: { fetch: fetchGam, map: fromTokko },
 };
 
 async function main() {
