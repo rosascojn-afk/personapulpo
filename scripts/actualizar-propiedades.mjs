@@ -53,6 +53,16 @@ const FUENTES = [
     platform: 'tokkoweb',
   },
   {
+    id: 'anavalencia', name: 'Valencia Propiedades', phone: '(11) 4737-4040',
+    web: 'https://www.anavalencia.com',
+    platform: 'tokkoweb',
+  },
+  {
+    id: 'myhome', name: 'My Home Propiedades', phone: '(11) 4798-4711',
+    web: 'https://www.my-home.com.ar',
+    platform: 'tokkoweb',
+  },
+  {
     id: 'ljramos', name: 'L.J. Ramos', phone: '(11) 4114-1000', // sucursal San Isidro
     web: 'https://ljramos.com',
     platform: 'cliksi', region: 'G.B.A. Zona Norte',
@@ -380,11 +390,34 @@ async function fetchTokkoHtml(fuente) {
 }
 
 // --- Web estándar de Tokko -----------------------------------------------------
+// El listado trae el árbol de ubicaciones de la inmobiliaria ("Arboris Las Lomas" → "San Isidro",
+// "Santa Barbara" → "Countries/B.Cerrado (Tigre)"). Sirve para ubicar fichas que solo dicen el barrio.
+function arbolUbicaciones(html) {
+  const nombre = new Map();
+  const padre = new Map();
+  const re = /"location_id": (\d+), "location_name": "([^"]*)"(?:, "parent_id": (\d+))?(?:, "parent_name": "([^"]*)")?/g;
+  for (const [, id, name, parentId, parentName] of html.matchAll(re)) {
+    nombre.set(id, name);
+    if (parentId) padre.set(id, parentId);
+    if (parentId && parentName && !nombre.has(parentId)) nombre.set(parentId, parentName);
+  }
+  const porNombre = new Map();
+  for (const [id, name] of nombre) {
+    const cadena = [];
+    for (let x = id; x && cadena.length < 8; x = padre.get(x)) cadena.push(nombre.get(x) || '');
+    // Si un nombre se repite (ej. "Pilar" partido y localidad), alcanza con cualquiera de sus cadenas.
+    if (!porNombre.has(norm(name))) porNombre.set(norm(name), cadena.filter(Boolean));
+  }
+  return porNombre;
+}
+
 async function fetchTokkoWeb(fuente) {
   const ids = new Set();
+  let arbol = new Map();
   for (let page = 1; page < 200; page++) {
     await sleep(fuente.pausaMs || PAUSA_MS);
     const html = await get(page === 1 ? `${fuente.web}/Propiedades` : `${fuente.web}/Propiedades?o=2,2&p=${page}`);
+    if (page === 1) arbol = arbolUbicaciones(html);
     // Las páginas siguientes devuelven solo el marcador; la primera lo menciona en su JavaScript.
     if (page > 1 && html.includes('--NoMoreProperties--')) break;
     const nuevos = [...html.matchAll(/href="\/p\/(\d+)/g)].map((m) => m[1]).filter((id) => !ids.has(id));
@@ -399,7 +432,10 @@ async function fetchTokkoWeb(fuente) {
     const url = `${fuente.web}/p/${id}-`;
     try {
       const ficha = parseTokkoWebFicha(await get(url));
-      if (ficha) fichas.push({ ...ficha, id, url: `${fuente.web}/p/${id}` });
+      if (ficha) {
+        const ubicacion = [...new Set(ficha.ubicacion.flatMap((l) => [l, ...(arbol.get(norm(l)) || [])]))];
+        fichas.push({ ...ficha, ubicacion, id, url: `${fuente.web}/p/${id}` });
+      }
     } catch (err) {
       console.error(`  ${url}: ${err.message}`);
     }
@@ -413,7 +449,7 @@ async function fetchTokkoWeb(fuente) {
 function parseTokkoWebFicha(html) {
   const lines = textLines(html);
   const ini = lines.indexOf('Volver a resultados');
-  if (ini < 0) return null;
+  if (ini < 0) return parseTokkoWebFichaVieja(html, lines);
   const fav = lines.findIndex((l, i) => i > ini && /favoritos$/i.test(l));
   // El encabezado viene como "RAP6642976 | Departamento", título, "Dirección | Barrio | Partido | Región".
   const [, tipo, titulo, direccion, ...ubicacion] = lines.slice(ini + 1, fav).join(' | ').split('|').map((x) => x.trim());
@@ -446,8 +482,54 @@ function parseTokkoWebFicha(html) {
   };
 }
 
+// Plantilla anterior de Tokko. El título de la página trae tipo y ubicación:
+// "My Home Propiedades - Local en Venta en Martinez - Hipolito Yrigoyen al 2700".
+// Debajo: dirección, "VENTA / USD110.000", y fichas "Etiqueta / valor" o "Etiqueta: valor".
+function parseTokkoWebFichaVieja(html, lines) {
+  const fav = lines.findIndex((l, i) => l === 'Favoritos' && lines[i - 1] === 'Agregar a');
+  if (fav < 0) return null;
+  const titulo = (html.match(/<title>([^<]*)<\/title>/)?.[1] || '').replace(/&amp;/g, '&').split(' - ').slice(1);
+  const m = (titulo[0] || '').match(/^(.+?) en [^ ]+ en (.+)$/);
+  const tipoTitulo = m?.[1] || '';
+  const direccion = lines[fav + 1] || '';
+  const operaciones = [];
+  for (let i = fav + 2; i < lines.length && !/^(,|¿te gusta)/i.test(lines[i]); i++) {
+    const op = { venta: 'venta', alquiler: 'alquiler' }[norm(lines[i])];
+    if (!op) continue;
+    const pm = (lines[i + 1] || '').match(/^(USD|U\$S|\$)\s*([\d.]+)/);
+    operaciones.push({ operation: op, price: pm ? Number(pm[2].replace(/\./g, '')) : null, currency: pm && pm[1] !== '$' ? 'USD' : 'ARS' });
+  }
+  const det = lines.indexOf('Detalles de la Propiedad');
+  const cuerpo = det >= 0 ? lines.slice(det) : [];
+  const campo = (label) => {
+    const i = cuerpo.indexOf(label);
+    if (i >= 0) return cuerpo[i + 1];
+    const inline = cuerpo.find((l) => new RegExp(`^${label}\\s*:`).test(l));
+    return inline ? inline.replace(/^[^:]*:\s*/, '') : '';
+  };
+  const n = (label) => Number(String(campo(label)).replace(/[^\d,]/g, '').replace(',', '.')) || 0;
+  // "Countries/B.Cerrado (San Isidro)": lo que está entre paréntesis también sirve de ubicación.
+  const lugares = [campo('Ubicación'), m?.[2] || ''].flatMap((l) => [l, ...(l.match(/\(([^)]*)\)/)?.slice(1) || [])]).filter(Boolean);
+  const geo = html.match(/setView\(\[\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\s*\]/);
+  const texto = cuerpo.join(' ');
+  return {
+    tipo: campo('Tipo de Propiedad') || tipoTitulo,
+    titulo: '', // esta plantilla no tiene título propio: se arma con la localidad ya normalizada
+    direccion, ubicacion: lugares, operaciones,
+    rooms: n('Ambientes'), bedrooms: n('Dormitorios'), bathrooms: n('Baños'), garages: n('Cocheras'),
+    coveredM2: n('Superficie cubierta') || n('Cubierta'),
+    totalM2: n('Terreno') || n('Superficie total') || n('Total construido'),
+    aEstrenar: norm(campo('Antigüedad')) === 'a estrenar',
+    aptoCredito: /cr[eé]dito\s*:\s*apto/i.test(texto),
+    expenses: Number(texto.match(/Expensas\s*:?\s*\$\s*([\d.]+)/i)?.[1]?.replace(/\./g, '')) || 0,
+    lat: geo ? Number(geo[1]) : null, lng: geo ? Number(geo[2]) : null,
+    items: cuerpo.map(norm),
+  };
+}
+
 function fromTokkoWeb(f, fuente) {
-  const lugares = f.ubicacion.map((l) => norm(l.replace(/\(.*\)/, '')));
+  // "Countries/B.Cerrado (Tigre)" aporta "Tigre".
+  const lugares = f.ubicacion.flatMap((l) => [l.replace(/\(.*\)/, ''), ...(l.match(/\(([^)]*)\)/)?.slice(1) || [])]).map(norm);
   if (lugares.some((l) => excluidas.includes(l))) return [];
   const partido = PARTIDOS.find((p) => lugares.includes(norm(p)))
     || lugares.map((l) => partidoDe.get(norm(ALIAS_LOCALIDAD[l] || l))?.[0]).find(Boolean);
@@ -464,7 +546,7 @@ function fromTokkoWeb(f, fuente) {
     id: `${fuente.id}-${f.id}-${op.operation}`,
     agencyId: fuente.id,
     // Sin título propio, Tokko pone "Casa - Mart.-Vias/Libert.": se arma uno legible.
-    title: norm(f.titulo).startsWith(`${norm(f.tipo)} - `) ? `${f.tipo} en ${locality}` : f.titulo,
+    title: !f.titulo || norm(f.titulo).startsWith(`${norm(f.tipo)} - `) ? `${f.tipo} en ${locality}` : f.titulo,
     operation: op.operation, type,
     typeLabel: type === 'otro' ? f.tipo : '',
     locality, partido,
