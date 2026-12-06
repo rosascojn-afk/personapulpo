@@ -14,7 +14,7 @@ const LOCALIDADES_EXCLUIDAS = ['Nordelta', 'Benavidez', 'Villa Adelina'];
 const PARTIDO_DE = {
   'Vicente López': ['Vicente López', 'Olivos', 'Florida', 'Florida Oeste', 'Munro', 'Carapachay', 'La Lucila', 'Villa Martelli'],
   'San Isidro': ['San Isidro', 'Martínez', 'Acassuso', 'Beccar', 'Boulogne', 'Villa Adelina', 'La Horqueta', 'Las Lomas de San Isidro', 'Lomas de San Isidro', 'Bajo San Isidro'],
-  'San Fernando': ['San Fernando', 'Victoria', 'Virreyes'],
+  'San Fernando': ['San Fernando', 'Victoria', 'Virreyes', 'Punta Chica'],
   'Tigre': ['Tigre', 'Nordelta', 'Benavídez', 'Don Torcuato', 'General Pacheco', 'Rincón de Milberg', 'El Talar', 'Troncos del Talar', 'Ricardo Rojas', 'Dique Luján', 'Delta'],
 };
 
@@ -25,6 +25,8 @@ const PARTIDO_DE = {
 //   (schema.org RealEstateListing) y las listan en su sitemap.
 // platform 'tokkohtml': webs sobre Tokko que incluyen en cada ficha los datos de la
 //   propiedad (atributo data-info). Las fichas salen del sitemap.
+// platform 'tokkoweb': la web estándar que da Tokko Broker (*.tuinmobiliaria.com.ar o dominio
+//   propio). Se recorre el listado completo y se lee cada ficha.
 // platform 'cliksi': webs armadas con Cliksi. El listado filtrado por partido trae
 //   precio, operación y ubicación; la ficha de cada propiedad, el resto.
 const FUENTES = [
@@ -44,6 +46,11 @@ const FUENTES = [
     web: 'https://www.izr.com.ar',
     platform: 'tokkohtml', sitemap: 'https://www.izr.com.ar/sitemap.xml',
     fichas: /\/propiedades-(?:venta|alquiler)-.*-(\d+)$/,
+  },
+  {
+    id: 'rizzi', name: 'Rizzi Propiedades', phone: '(11) 2754-8089',
+    web: 'https://rizzipropiedades.tuinmobiliaria.com.ar',
+    platform: 'tokkoweb',
   },
   {
     id: 'ljramos', name: 'L.J. Ramos', phone: '(11) 4114-1000', // sucursal San Isidro
@@ -372,6 +379,117 @@ async function fetchTokkoHtml(fuente) {
   return Object.values(nuevo).map((c) => ({ ...c.item, _url: c.url }));
 }
 
+// --- Web estándar de Tokko -----------------------------------------------------
+async function fetchTokkoWeb(fuente) {
+  const ids = new Set();
+  for (let page = 1; page < 200; page++) {
+    await sleep(fuente.pausaMs || PAUSA_MS);
+    const html = await get(page === 1 ? `${fuente.web}/Propiedades` : `${fuente.web}/Propiedades?o=2,2&p=${page}`);
+    // Las páginas siguientes devuelven solo el marcador; la primera lo menciona en su JavaScript.
+    if (page > 1 && html.includes('--NoMoreProperties--')) break;
+    const nuevos = [...html.matchAll(/href="\/p\/(\d+)/g)].map((m) => m[1]).filter((id) => !ids.has(id));
+    if (!nuevos.length) break;
+    nuevos.forEach((id) => ids.add(id));
+  }
+  console.log(`${fuente.name}: ${ids.size} en el listado`);
+  // Son pocas: se leen todas las fichas en cada corrida, así precio y estado están al día.
+  const fichas = [];
+  for (const id of ids) {
+    await sleep(fuente.pausaMs || PAUSA_MS);
+    const url = `${fuente.web}/p/${id}-`;
+    try {
+      const ficha = parseTokkoWebFicha(await get(url));
+      if (ficha) fichas.push({ ...ficha, id, url: `${fuente.web}/p/${id}` });
+    } catch (err) {
+      console.error(`  ${url}: ${err.message}`);
+    }
+  }
+  return fichas;
+}
+
+// Encabezado de la ficha: código, tipo, título, dirección, ubicación (barrio, localidad,
+// partido, región; no siempre todas) y después "Venta / USD 635.000 / Alquiler / USD 3.000".
+// El resto son pares "Etiqueta: / valor" y listas de comodidades.
+function parseTokkoWebFicha(html) {
+  const lines = textLines(html);
+  const ini = lines.indexOf('Volver a resultados');
+  if (ini < 0) return null;
+  const fav = lines.findIndex((l, i) => i > ini && /favoritos$/i.test(l));
+  // El encabezado viene como "RAP6642976 | Departamento", título, "Dirección | Barrio | Partido | Región".
+  const [, tipo, titulo, direccion, ...ubicacion] = lines.slice(ini + 1, fav).join(' | ').split('|').map((x) => x.trim());
+  const fin = lines.findIndex((l, i) => i > fav && (l === 'Detalles de propiedad' || l === 'Descripción'));
+  const operaciones = [];
+  const cab = lines.slice(fav, fin);
+  for (let i = 0; i < cab.length; i++) {
+    const op = { venta: 'venta', alquiler: 'alquiler' }[norm(cab[i])];
+    if (!op) continue; // "Alquiler temporario" queda afuera
+    const m = (cab[i + 1] || '').match(/^(USD|U\$S|\$)\s*([\d.]+)/);
+    operaciones.push({ operation: op, price: m ? Number(m[2].replace(/\./g, '')) : null, currency: m && m[1] !== '$' ? 'USD' : 'ARS' });
+  }
+  const campos = {};
+  for (let i = fin; i < lines.length - 1; i++) {
+    if (/:$/.test(lines[i]) && !(lines[i] in campos)) campos[lines[i]] = lines[i + 1];
+  }
+  const n = (label) => Number(String(campos[label] || '').replace(/[^\d,]/g, '').replace(',', '.')) || 0;
+  const geo = html.match(/setView\(\[\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\s*\]/);
+  const texto = lines.slice(fin).join(' ');
+  return {
+    tipo, titulo, direccion, ubicacion, operaciones,
+    rooms: n('Ambientes:'), bedrooms: n('Dormitorios:'), bathrooms: n('Baños:'), garages: n('Cocheras:'),
+    coveredM2: n('Cubierta:') || n('Superficie cubierta:'),
+    totalM2: n('Terreno:') || n('Superficie total:') || n('Total construido:'),
+    aEstrenar: norm(campos['Antigüedad:']) === 'a estrenar',
+    aptoCredito: norm(campos['Crédito:']) === 'apto credito',
+    expenses: Number(texto.match(/Expensas:?\s*\$\s*([\d.]+)/i)?.[1]?.replace(/\./g, '')) || 0,
+    lat: geo ? Number(geo[1]) : null, lng: geo ? Number(geo[2]) : null,
+    items: lines.slice(fin).map(norm),
+  };
+}
+
+function fromTokkoWeb(f, fuente) {
+  const lugares = f.ubicacion.map((l) => norm(l.replace(/\(.*\)/, '')));
+  if (lugares.some((l) => excluidas.includes(l))) return [];
+  const partido = PARTIDOS.find((p) => lugares.includes(norm(p)))
+    || lugares.map((l) => partidoDe.get(norm(ALIAS_LOCALIDAD[l] || l))?.[0]).find(Boolean);
+  if (!partido || !partidos.includes(norm(partido))) return [];
+  // La localidad conocida más específica: "Punta Chica" antes que "San Fernando".
+  const conocida = lugares.map((l) => partidoDe.get(norm(ALIAS_LOCALIDAD[l] || l))).find((x) => x && x[0] === partido);
+  const locality = conocida ? conocida[1] : partido;
+  const nombre = norm(f.titulo);
+  if (excluidas.some((e) => new RegExp(`(?<!metros de |cerca de )\\b${e}\\b`).test(nombre))) return [];
+  const type = TYPES[norm(f.tipo)] || 'otro';
+  const tiene = (...nombres) => nombres.some((x) => f.items.includes(x));
+  const round = (v) => (v ? Math.round(v * 1000) / 1000 : null);
+  return f.operaciones.map((op) => ({
+    id: `${fuente.id}-${f.id}-${op.operation}`,
+    agencyId: fuente.id,
+    // Sin título propio, Tokko pone "Casa - Mart.-Vias/Libert.": se arma uno legible.
+    title: norm(f.titulo).startsWith(`${norm(f.tipo)} - `) ? `${f.tipo} en ${locality}` : f.titulo,
+    operation: op.operation, type,
+    typeLabel: type === 'otro' ? f.tipo : '',
+    locality, partido,
+    address: f.direccion,
+    lat: round(f.lat), lng: round(f.lng),
+    price: op.price > 0 ? op.price : null,
+    currency: op.currency,
+    expenses: f.expenses,
+    rooms: f.rooms, bedrooms: f.bedrooms, bathrooms: f.bathrooms,
+    coveredM2: f.coveredM2, totalM2: f.totalM2 || f.coveredM2,
+    aptoCredito: f.aptoCredito,
+    features: {
+      cochera: f.garages > 0 || tiene('cochera', 'garage'),
+      pileta: tiene('pileta', 'piscina'),
+      jardin: tiene('jardin', 'patio', 'parque'),
+      balcon: tiene('balcon', 'terraza'),
+      amenities: tiene('sum', 'gimnasio', 'solarium', 'amenities'),
+      mascotas: op.operation === 'alquiler' && tiene('apto mascotas', 'acepta mascotas', 'permite mascotas'),
+      aEstrenar: ['casa', 'departamento', 'ph'].includes(type) && f.aEstrenar,
+    },
+    url: f.url,
+    sourceId: f.id,
+  }));
+}
+
 // --- Webs Cliksi --------------------------------------------------------------
 const DIAS_CACHE_FICHA = 30; // la ficha cambia poco; precio y operación se leen del listado cada día
 
@@ -529,6 +647,7 @@ const PLATAFORMAS = {
   jsonld: { fetch: fetchJsonld, map: fromJsonld },
   cliksi: { fetch: fetchCliksi, map: fromCliksi },
   tokkohtml: { fetch: fetchTokkoHtml, map: fromTokko },
+  tokkoweb: { fetch: fetchTokkoWeb, map: fromTokkoWeb },
 };
 
 async function main() {
