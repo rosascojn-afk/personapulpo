@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-06T23:59:51.849Z",
+ "generatedAt": "2026-12-07T10:41:38.831Z",
  "zone": {
   "partidos": [
    "Vicente López",
@@ -61920,6 +61920,39 @@
    "sourceId": "7903297"
   },
   {
+   "id": "anavalencia-7815340-venta",
+   "agencyId": "anavalencia",
+   "title": "Departamento en San Isidro",
+   "operation": "venta",
+   "type": "departamento",
+   "typeLabel": "",
+   "locality": "San Isidro",
+   "partido": "San Isidro",
+   "address": "Ver",
+   "lat": -34.479,
+   "lng": -58.543,
+   "price": 562793,
+   "currency": "USD",
+   "expenses": 0,
+   "rooms": 3,
+   "bedrooms": 2,
+   "bathrooms": 2,
+   "coveredM2": 94,
+   "totalM2": 122,
+   "aptoCredito": false,
+   "features": {
+    "cochera": true,
+    "pileta": true,
+    "jardin": false,
+    "balcon": true,
+    "amenities": true,
+    "mascotas": false,
+    "aEstrenar": true
+   },
+   "url": "https://www.anavalencia.com/p/7815340",
+   "sourceId": "7815340"
+  },
+  {
    "id": "anavalencia-7815294-venta",
    "agencyId": "anavalencia",
    "title": "Departamento en San Isidro",
@@ -61984,39 +62017,6 @@
    },
    "url": "https://www.anavalencia.com/p/7815209",
    "sourceId": "7815209"
-  },
-  {
-   "id": "anavalencia-7815340-venta",
-   "agencyId": "anavalencia",
-   "title": "Departamento en San Isidro",
-   "operation": "venta",
-   "type": "departamento",
-   "typeLabel": "",
-   "locality": "San Isidro",
-   "partido": "San Isidro",
-   "address": "Ver",
-   "lat": -34.479,
-   "lng": -58.543,
-   "price": 562793,
-   "currency": "USD",
-   "expenses": 0,
-   "rooms": 3,
-   "bedrooms": 2,
-   "bathrooms": 2,
-   "coveredM2": 94,
-   "totalM2": 122,
-   "aptoCredito": false,
-   "features": {
-    "cochera": true,
-    "pileta": true,
-    "jardin": false,
-    "balcon": true,
-    "amenities": true,
-    "mascotas": false,
-    "aEstrenar": true
-   },
-   "url": "https://www.anavalencia.com/p/7815340",
-   "sourceId": "7815340"
   },
   {
    "id": "anavalencia-7559469-venta",
