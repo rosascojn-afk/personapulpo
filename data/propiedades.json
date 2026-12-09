@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-08T10:30:40.486Z",
+ "generatedAt": "2026-12-09T11:08:50.199Z",
  "zone": {
   "partidos": [
    "Vicente López",
@@ -59345,39 +59345,6 @@
    "sourceId": "13222358"
   },
   {
-   "id": "rizzi-8067174-alquiler",
-   "agencyId": "rizzi",
-   "title": "Espectacular Departamento a estrenar en Alquiler",
-   "operation": "alquiler",
-   "type": "departamento",
-   "typeLabel": "",
-   "locality": "Punta Chica",
-   "partido": "San Fernando",
-   "address": "Av. Libertador al 3200",
-   "lat": -34.45,
-   "lng": -58.531,
-   "price": 1300,
-   "currency": "USD",
-   "expenses": 0,
-   "rooms": 2,
-   "bedrooms": 1,
-   "bathrooms": 1,
-   "coveredM2": 112,
-   "totalM2": 123,
-   "aptoCredito": false,
-   "features": {
-    "cochera": true,
-    "pileta": false,
-    "jardin": false,
-    "balcon": true,
-    "amenities": false,
-    "mascotas": false,
-    "aEstrenar": true
-   },
-   "url": "https://rizzipropiedades.tuinmobiliaria.com.ar/p/8067174",
-   "sourceId": "8067174"
-  },
-  {
    "id": "rizzi-12838732-venta",
    "agencyId": "rizzi",
    "title": "Depósito en Martínez",
@@ -61787,39 +61754,6 @@
    "sourceId": "7815294"
   },
   {
-   "id": "anavalencia-7815209-venta",
-   "agencyId": "anavalencia",
-   "title": "Departamento en San Isidro",
-   "operation": "venta",
-   "type": "departamento",
-   "typeLabel": "",
-   "locality": "San Isidro",
-   "partido": "San Isidro",
-   "address": "San Isidro, Las Lomas de S an Isidro.B.C La Clementina",
-   "lat": -34.479,
-   "lng": -58.543,
-   "price": 777000,
-   "currency": "USD",
-   "expenses": 0,
-   "rooms": 4,
-   "bedrooms": 3,
-   "bathrooms": 3,
-   "coveredM2": 173,
-   "totalM2": 194,
-   "aptoCredito": false,
-   "features": {
-    "cochera": true,
-    "pileta": true,
-    "jardin": false,
-    "balcon": true,
-    "amenities": true,
-    "mascotas": false,
-    "aEstrenar": true
-   },
-   "url": "https://www.anavalencia.com/p/7815209",
-   "sourceId": "7815209"
-  },
-  {
    "id": "anavalencia-7815340-venta",
    "agencyId": "anavalencia",
    "title": "Departamento en San Isidro",
@@ -61851,6 +61785,39 @@
    },
    "url": "https://www.anavalencia.com/p/7815340",
    "sourceId": "7815340"
+  },
+  {
+   "id": "anavalencia-7815209-venta",
+   "agencyId": "anavalencia",
+   "title": "Departamento en San Isidro",
+   "operation": "venta",
+   "type": "departamento",
+   "typeLabel": "",
+   "locality": "San Isidro",
+   "partido": "San Isidro",
+   "address": "San Isidro, Las Lomas de S an Isidro.B.C La Clementina",
+   "lat": -34.479,
+   "lng": -58.543,
+   "price": 777000,
+   "currency": "USD",
+   "expenses": 0,
+   "rooms": 4,
+   "bedrooms": 3,
+   "bathrooms": 3,
+   "coveredM2": 173,
+   "totalM2": 194,
+   "aptoCredito": false,
+   "features": {
+    "cochera": true,
+    "pileta": true,
+    "jardin": false,
+    "balcon": true,
+    "amenities": true,
+    "mascotas": false,
+    "aEstrenar": true
+   },
+   "url": "https://www.anavalencia.com/p/7815209",
+   "sourceId": "7815209"
   },
   {
    "id": "anavalencia-7559469-venta",
