@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-24T17:49:59.648Z",
+ "generatedAt": "2026-12-25T16:44:06.034Z",
  "zone": {
   "partidos": [
    "Vicente López",
@@ -21020,39 +21020,6 @@
    },
    "url": "https://www.dicpropiedades.com.ar/propiedad/venta/6623714",
    "sourceId": 6623714
-  },
-  {
-   "id": "dic-6621255-alquiler",
-   "agencyId": "dic",
-   "title": "PH 2 dormitorios Alquiler - Olivos-Qta.Presid.",
-   "operation": "alquiler",
-   "type": "ph",
-   "typeLabel": "PH",
-   "locality": "Olivos",
-   "partido": "Vicente López",
-   "address": "Carlos Villate al 1600 entre Juan de Garay y Domingo Faustino Sarmiento",
-   "lat": -34.517,
-   "lng": -58.49,
-   "price": 1900000,
-   "currency": "ARS",
-   "expenses": 0,
-   "rooms": 3,
-   "bedrooms": 2,
-   "bathrooms": 1,
-   "coveredM2": 82,
-   "totalM2": 91,
-   "aptoCredito": false,
-   "features": {
-    "cochera": true,
-    "pileta": false,
-    "jardin": true,
-    "balcon": false,
-    "amenities": true,
-    "mascotas": true,
-    "aEstrenar": false
-   },
-   "url": "https://www.dicpropiedades.com.ar/propiedad/alquiler/6621255",
-   "sourceId": 6621255
   },
   {
    "id": "dic-6607022-venta",
