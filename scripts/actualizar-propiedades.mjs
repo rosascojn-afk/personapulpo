@@ -70,6 +70,21 @@ const FUENTES = [
     platform: 'gam', listado: '/buscar/propiedades-disponibles-en-zarate-gestion-inmobiliaria',
   },
   {
+    id: 'daria', name: "D'Aria Propiedades", phone: '(11) 4005-8000',
+    web: 'https://daria-propiedades.tuinmobiliaria.com.ar', // www.daria.com.ar no muestra el listado
+    platform: 'tokkoweb',
+  },
+  {
+    id: 'basilio', name: 'Basilio Inmobiliaria', phone: '(11) 4795-0663',
+    web: 'https://www.basilioinmobiliaria.com',
+    platform: 'tokkoweb',
+  },
+  {
+    id: 'fonseca', name: 'Martín Fonseca Propiedades', phone: '(11) 4793-9039',
+    web: 'https://www.martinfonsecaprop.com',
+    platform: 'tokkoweb',
+  },
+  {
     id: 'ljramos', name: 'L.J. Ramos', phone: '(11) 4114-1000', // sucursal San Isidro
     web: 'https://ljramos.com',
     platform: 'cliksi', region: 'G.B.A. Zona Norte',
@@ -83,6 +98,7 @@ const FUENTES = [
 const ALIAS_LOCALIDAD = {
   'boulogne sur mer': 'Boulogne', 'barrio vicente lopez': 'Vicente López', 'san isidro central': 'San Isidro', 'martinez': 'Martínez',
   'rincon de milberg': 'Rincón de Milberg', 'benavidez': 'Benavídez', 'general pacheco': 'General Pacheco',
+  'mart.-libert./rio': 'Martínez', 'la lucila-libert./rio': 'La Lucila',
 };
 
 const PAUSA_MS = 1500; // entre pedidos, para no cargar el servidor de nadie
@@ -90,6 +106,9 @@ const POR_PAGINA = 100;
 const USER_AGENT = 'InmobiliariasZonaNorteBot/1.0 (+https://github.com/rosascojn-afk/personapulpo)';
 
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+// "1.250 m²" es mil doscientos cincuenta; "998.63 m²" y "998,63 m²" son novecientos noventa y nueve.
+const numero = (s) => Math.round(Number((String(s ?? '').match(/\d[\d.,]*/)?.[0] || '')
+  .replace(/\.(?=\d{3}(?!\d))/g, '').replace(',', '.'))) || 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const partidos = PARTIDOS.map(norm);
 const excluidas = LOCALIDADES_EXCLUIDAS.map(norm);
@@ -247,6 +266,9 @@ async function fetchJsonld(fuente) {
   const cacheUrl = new URL(`cache/${fuente.id}.json`, DATA_DIR);
   const cache = readJson(cacheUrl, {});
   const urls = (await sitemapUrls(fuente.sitemap)).filter((u) => /\/propiedad\//.test(u.loc));
+  // Un sitemap vacío (web en mantenimiento, error del servidor) no significa que no haya propiedades:
+  // sin este corte se borraría el caché y habría que volver a leer todo.
+  if (!urls.length) throw new Error('el sitemap no lista ninguna propiedad');
   const pendientes = urls.filter((u) => cache[u.loc]?.lastmod !== u.lastmod).slice(0, MAX_PAGINAS_POR_CORRIDA);
   console.log(`${fuente.name}: ${urls.length} en el sitemap, ${pendientes.length} para leer`);
   const nuevo = {};
@@ -432,7 +454,10 @@ function arbolUbicaciones(html) {
   const nombre = new Map();
   const padre = new Map();
   const re = /"location_id": (\d+), "location_name": "([^"]*)"(?:, "parent_id": (\d+))?(?:, "parent_name": "([^"]*)")?/g;
-  for (const [, id, name, parentId, parentName] of html.matchAll(re)) {
+  // Algunas webs escapan los acentos: "Vicente L\\u00f3pez".
+  const des = (t) => t?.replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  for (const [, id, rawName, parentId, rawParent] of html.matchAll(re)) {
+    const name = des(rawName), parentName = des(rawParent);
     nombre.set(id, name);
     if (parentId) padre.set(id, parentId);
     if (parentId && parentName && !nombre.has(parentId)) nombre.set(parentId, parentName);
@@ -502,7 +527,7 @@ function parseTokkoWebFicha(html) {
   for (let i = fin; i < lines.length - 1; i++) {
     if (/:$/.test(lines[i]) && !(lines[i] in campos)) campos[lines[i]] = lines[i + 1];
   }
-  const n = (label) => Number(String(campos[label] || '').replace(/[^\d,]/g, '').replace(',', '.')) || 0;
+  const n = (label) => numero(campos[label]);
   const geo = html.match(/setView\(\[\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\s*\]/);
   const texto = lines.slice(fin).join(' ');
   return {
@@ -527,7 +552,6 @@ function parseTokkoWebFichaVieja(html, lines) {
   const titulo = (html.match(/<title>([^<]*)<\/title>/)?.[1] || '').replace(/&amp;/g, '&').split(' - ').slice(1);
   const m = (titulo[0] || '').match(/^(.+?) en [^ ]+ en (.+)$/);
   const tipoTitulo = m?.[1] || '';
-  const direccion = lines[fav + 1] || '';
   const operaciones = [];
   for (let i = fav + 2; i < lines.length && !/^(,|¿te gusta)/i.test(lines[i]); i++) {
     const op = { venta: 'venta', alquiler: 'alquiler' }[norm(lines[i])];
@@ -543,10 +567,15 @@ function parseTokkoWebFichaVieja(html, lines) {
     const inline = cuerpo.find((l) => new RegExp(`^${label}\\s*:`).test(l));
     return inline ? inline.replace(/^[^:]*:\s*/, '') : '';
   };
-  const n = (label) => Number(String(campo(label)).replace(/[^\d,]/g, '').replace(',', '.')) || 0;
+  const n = (label) => numero(campo(label));
+  // La dirección: el campo de la ficha, si no la última parte del <title>; debajo de "Favoritos" a veces está "Ver Fotos".
+  const debajo = lines[fav + 1] || '';
+  const direccion = campo('Dirección') || titulo[1]?.replace(/\s+/g, ' ').trim() || (/^ver\b/i.test(debajo) ? '' : debajo);
   // "Countries/B.Cerrado (San Isidro)": lo que está entre paréntesis también sirve de ubicación.
   const lugares = [campo('Ubicación'), m?.[2] || ''].flatMap((l) => [l, ...(l.match(/\(([^)]*)\)/)?.slice(1) || [])]).filter(Boolean);
-  const geo = html.match(/setView\(\[\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\s*\]/);
+  // Mapa Leaflet o Google Maps embebido; de este último solo se toman las coordenadas.
+  const geo = html.match(/setView\(\[\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\s*\]/)
+    || html.match(/maps\/embed\/v1\/place\?[^"]*?[?&]q=(-?\d+\.\d+),(-?\d+\.\d+)/);
   const texto = cuerpo.join(' ');
   return {
     tipo: campo('Tipo de Propiedad') || tipoTitulo,
@@ -641,7 +670,7 @@ function parseCliksiFicha(html) {
     }
     return '';
   };
-  const n = (label) => Number(valor(label).replace(/[^\d,]/g, '').replace(',', '.')) || 0;
+  const n = (label) => numero(valor(label));
   const texto = lines.join(' ');
   const u = det.indexOf('Ubicación');
   return {
@@ -777,14 +806,17 @@ async function main() {
   for (const fuente of FUENTES.filter((f) => !f.desactivada)) {
     agencies.push({ id: fuente.id, name: fuente.name, phone: fuente.phone, web: fuente.web, email: '' });
     const plataforma = PLATAFORMAS[fuente.platform];
-    // SOLO=ljramos actualiza una sola inmobiliaria y deja las demás como estaban (para probar).
-    if (process.env.SOLO && process.env.SOLO !== fuente.id) {
+    // SOLO=ljramos (o SOLO=daria,fonseca) actualiza esas inmobiliarias y deja las demás como estaban.
+    if (process.env.SOLO && !process.env.SOLO.split(',').includes(fuente.id)) {
       properties.push(...anterior.properties.filter((p) => p.agencyId === fuente.id));
       continue;
     }
     try {
       const crudas = await plataforma.fetch(fuente);
       const propias = crudas.flatMap((o) => plataforma.map(o, fuente));
+      const previas = anterior.properties.filter((p) => p.agencyId === fuente.id);
+      // Si de un día para otro no queda ninguna, es más probable una falla de la web que una inmobiliaria vacía.
+      if (!propias.length && previas.length >= 10) throw new Error(`no se encontró ninguna propiedad (ayer había ${previas.length})`);
       console.log(`${fuente.name}: ${crudas.length} publicadas, ${propias.length} en la zona`);
       properties.push(...propias);
     } catch (err) {
